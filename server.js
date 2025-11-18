@@ -36,7 +36,7 @@ const formatMySqlDateTime = (isoString) => {
         if (isNaN(d.getTime())) {
             throw new Error(`Invalid date string: ${isoString}`);
         }
-        
+
         const year = d.getFullYear();
         const month = (d.getMonth() + 1).toString().padStart(2, '0');
         const day = d.getDate().toString().padStart(2, '0');
@@ -51,15 +51,19 @@ const formatMySqlDateTime = (isoString) => {
     }
 };
 
+function toMySqlDateTime(d) {
+    const pad = n => n.toString().padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
 const conflictCheckQuery = `
     SELECT 1 FROM Schedule
     WHERE DroneID = ? 
-      AND Status IN ('Approved', 'In-Progress', 'Planned', 'AwaitingOTP')
+      AND Status IN ('Approved', 'In-Progress', 'AwaitingOTP')
       AND (
           (ADDTIME(?, '-0:30:0') < DropTime) AND (SUBTIME(?, '0:30:0') > PickupTime)
       )
-    LIMIT 1
-`;
+    LIMIT 1`;
 
 async function findNextAvailableSlot(connection, requestedPickupTime, durationMins, packageWeight) {
     const MAX_SCHEDULE_ATTEMPTS = 50; 
@@ -110,7 +114,6 @@ function interpolateLocation(startCoords, endCoords, fraction) {
     
     return `${newX},${newY}`;
 }
-
 
 // --- API Endpoints ---
 const apiRouter = express.Router();
@@ -199,6 +202,29 @@ apiRouter.post('/managers/login', async (req, res) => {
     }
 });
 
+// POST /api/authority/login
+apiRouter.post('/authority/login', async (req, res) => {
+    const { contactInfo, password } = req.body;
+    let connection;
+    try {
+        connection = await dbPool.getConnection();
+        const [rows] = await connection.execute(
+            "SELECT * FROM Authority WHERE ContactInfo = ? AND Password = ?", 
+            [contactInfo, password]
+        );
+        
+        if (rows.length > 0) {
+            res.json(rows[0]); 
+        } else {
+            res.status(401).json({ message: 'Invalid manager email or password.' });
+        }
+    } catch (err) {
+        res.status(500).json({ message: err.message });
+    } finally {
+        if (connection) connection.release();
+    }
+});
+
 // POST /api/orders/check-feasibility
 apiRouter.post('/orders/check-feasibility', async (req, res) => {
     const { pickup, dropoff, packageWeight, requestedPickupTime } = req.body;
@@ -269,7 +295,7 @@ apiRouter.post('/orders', async (req, res) => {
         let isFlagged = false;
         let complianceStatus = 'Pass';
         let complianceRemarks = 'Auto-approved by pre-flight check';
-        let scheduleStatus = 'Planned'; 
+        let scheduleStatus = 'Approved'; 
 
         if (packageWeight > 4) {
             isFlagged = true;
@@ -362,6 +388,11 @@ apiRouter.post('/orders/complete', async (req, res) => {
             "UPDATE Schedule SET Status = 'Completed' WHERE OrderID = ?",
             [orderId]
         );
+
+        await connection.execute(
+            "UPDATE Drone SET OperationStatus = 'Idle' WHERE DroneID = ?",
+            [schedules[0].DroneID]
+        );
         
         await connection.commit();
         res.json({ message: 'Order completed successfully!' });
@@ -390,18 +421,15 @@ apiRouter.get('/drones', async (req, res) => {
 });
 
 // GET /api/drones/:id/location
-// *** UPDATED LOGIC: Calculates position based on Sim Time ***
 apiRouter.get('/drones/:id/location', async (req, res) => {
     const { id } = req.params;
     let connection;
     try {
         connection = await dbPool.getConnection();
         
-        // 1. Get Sim Time
         const [settings] = await connection.execute("SELECT SettingValue FROM SystemSettings WHERE SettingKey = 'SimulationClock'");
         const simTime = new Date(settings[0].SettingValue).getTime();
 
-        // 2. Check if this drone is currently flying in the simulation
         const [activeFlight] = await connection.execute(
             `SELECT s.ScheduleID, s.PickupTime, s.DropTime 
              FROM Schedule s 
@@ -410,10 +438,8 @@ apiRouter.get('/drones/:id/location', async (req, res) => {
         );
 
         if (activeFlight.length > 0) {
-            // CALCULATE POSITION
             const flight = activeFlight[0];
             
-            // Re-running query with correct JOIN to get coordinates
             const [fixedFlight] = await connection.execute(
                 `SELECT o.PickupCoords, o.DropCoords, s.PickupTime, s.DropTime 
                  FROM Schedule s 
@@ -437,7 +463,6 @@ apiRouter.get('/drones/:id/location', async (req, res) => {
             }
         }
 
-        // Fallback: Return static location from Drone table
         const [rows] = await connection.execute("SELECT Location FROM Drone WHERE DroneID = ?", [id]);
         if (rows.length > 0) {
             res.json({ location: rows[0].Location });
@@ -577,7 +602,7 @@ apiRouter.post('/drones/:id/set-maintenance', async (req, res) => {
         );
         
         const [activeSchedules] = await connection.execute(
-            "SELECT ScheduleID FROM Schedule WHERE DroneID = ? AND Status IN ('Planned', 'Approved', 'In-Progress')",
+            "SELECT ScheduleID FROM Schedule WHERE DroneID = ? AND Status IN ('Approved', 'In-Progress')",
             [id]
         );
 
@@ -688,53 +713,47 @@ apiRouter.get('/audits', async (req, res) => {
 // --- SIMULATION ENDPOINT ---
 
 // POST /api/simulation/tick
-// *** REWRITTEN FOR STABILITY ***
 apiRouter.post('/simulation/tick', async (req, res) => {
     let connection;
     try {
         connection = await dbPool.getConnection();
         await connection.beginTransaction();
 
-        // 1. Get Current Clock AND LOCK THE ROW
-        // 'FOR UPDATE' prevents other requests from reading the old time while this request is processing
-        // ... inside the try block ...
         const [rows] = await connection.execute("SELECT SettingValue FROM SystemSettings WHERE SettingKey = 'SimulationClock' FOR UPDATE");
 
         let currentSimString = rows[0]?.SettingValue;
 
-        // 1. SAFETY: If DB is empty, create a starting time
-        if (!currentSimString) {
-            // Use strict UTC string for initialization
-            currentSimString = new Date().toISOString().replace('T', ' ').substring(0, 19);
+        if (
+            !currentSimString ||
+            currentSimString.trim() === "" ||
+            isNaN(new Date(currentSimString).getTime())
+        ) {
+            const now = new Date();
+            currentSimString = toMySqlDateTime(now);
+
             await connection.execute(
-                "INSERT INTO SystemSettings (SettingKey, SettingValue) VALUES ('SimulationClock', ?)", 
+                "UPDATE SystemSettings SET SettingValue = ? WHERE SettingKey = 'SimulationClock'",
                 [currentSimString]
             );
         }
 
-        // 2. PARSE: Manually force the string to be treated as UTC
-        // We take "2025-11-18 14:00:00" -> replace space with T -> add Z -> "2025-11-18T14:00:00Z"
-        // This guarantees the Date object is created in UTC, ignoring your PC's timezone.
-        const cleanString = currentSimString.replace(' ', 'T') + 'Z';
-        const currentSimTime = new Date(cleanString);
+        const parts = currentSimString.split(/[- :]/).map(Number);
 
-        // 3. ADD 15 MINUTES
+        // parts = [YYYY, MM, DD, HH, mm, ss]
+        const currentSimTime = new Date(parts[0], parts[1] - 1, parts[2], parts[3], parts[4], parts[5]);
         const nextSimTime = new Date(currentSimTime.getTime() + 15 * 60000);
 
-        // 4. FORMAT: Convert back to simple string without timezone info
-        const nextSimTimeSql = nextSimTime.toISOString().replace('T', ' ').substring(0, 19);
+        const nextSimTimeSql = toMySqlDateTime(nextSimTime);
 
-        console.log(`[TICK] Input: ${currentSimString} | Clean: ${cleanString} | Output: ${nextSimTimeSql}`);
+        console.log(`[TICK] Input: ${currentSimString} | Output: ${nextSimTimeSql}`);
 
         await connection.execute(
             "UPDATE SystemSettings SET SettingValue = ? WHERE SettingKey = 'SimulationClock'", 
             [nextSimTimeSql]
         );
 
-
         let messages = [`Clock advanced to ${nextSimTime.toUTCString()}`];
 
-        // 4. Start pending approved schedules
         const [toStart] = await connection.execute(
             `SELECT s.ScheduleID, s.OrderID, s.DroneID, o.PickupCoords 
              FROM Schedule s
@@ -750,9 +769,9 @@ apiRouter.post('/simulation/tick', async (req, res) => {
             messages.push(`Schedule ${s.ScheduleID} started.`);
         }
 
-        // 5. Move In-Progress drones
+        // Move In-Progress drones
         const [inProgress] = await connection.execute(
-            `SELECT s.ScheduleID, s.DroneID, s.PickupTime, s.DropTime, o.PickupCoords, o.DropCoords 
+            `SELECT s.ScheduleID, s.OrderID, s.DroneID, s.PickupTime, s.DropTime, o.PickupCoords, o.DropCoords 
              FROM Schedule s
              JOIN \`Order\` o ON s.OrderID = o.OrderID
              WHERE s.Status = 'In-Progress'`
@@ -762,22 +781,19 @@ apiRouter.post('/simulation/tick', async (req, res) => {
             const startTime = new Date(s.PickupTime).getTime();
             const endTime = new Date(s.DropTime).getTime();
             
-            if (nextSimTimeMs >= endTime) {
+            if (nextSimTime >= endTime) {
                 // Flight done
                 await connection.execute("UPDATE Schedule SET Status = 'AwaitingOTP' WHERE ScheduleID = ?", [s.ScheduleID]);
                 await connection.execute("UPDATE `Order` SET Status = 'Delivered' WHERE OrderID = ?", [s.OrderID]);
-                await connection.execute("UPDATE Drone SET OperationStatus = 'Idle', Location = ? WHERE DroneID = ?", [s.DropCoords, s.DroneID]);
+                await connection.execute("UPDATE Drone SET OperationStatus = 'AwaitingOTP', Location = ? WHERE DroneID = ?", [s.DropCoords, s.DroneID]);
                 messages.push(`Schedule ${s.ScheduleID} arrived at destination.`);
             } else {
-                // Drone is moving
-                // Calculate fraction of flight completed at THIS tick time
+                // Position Simulation
                 const duration = endTime - startTime;
-                const elapsed = nextSimTimeMs - startTime;
+                const elapsed = nextSimTime - startTime;
                 const fraction = Math.min(Math.max(elapsed / duration, 0), 1);
                 
-                // Just for logging/debugging (The actual position is interpolated by the frontend/tracking API)
                 const newLocation = interpolateLocation(s.PickupCoords, s.DropCoords, fraction);
-                // Optionally update the drone's location in DB for reference
                 await connection.execute("UPDATE Drone SET Location = ? WHERE DroneID = ?", [newLocation, s.DroneID]);
             }
         }
@@ -799,18 +815,15 @@ apiRouter.post('/simulation/tick', async (req, res) => {
 });
 
 // GET /api/simulation/clock
-// Ensure this returns the correct time
 apiRouter.get('/simulation/clock', async (req, res) => {
     let connection;
     try {
         connection = await dbPool.getConnection();
         const [rows] = await connection.execute("SELECT SettingValue FROM SystemSettings WHERE SettingKey = 'SimulationClock'");
         if (rows.length > 0) {
-             // Convert MySQL date string to JS Date to verify validity
              const d = new Date(rows[0].SettingValue);
-             res.json({ clock: d.toISOString() });
+             res.json({ clock: rows[0].SettingValue });
         } else {
-             // Initialize if missing
              const now = new Date();
              await connection.execute("INSERT INTO SystemSettings (SettingKey, SettingValue) VALUES ('SimulationClock', ?)", [formatMySqlDateTime(now.toISOString())]);
              res.json({ clock: now.toISOString() });

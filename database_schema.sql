@@ -1,13 +1,3 @@
--- This SQL script creates the database schema for the Drone Delivery System
--- v6: Added SystemSettings for Simulation Clock
-
--- 0. Run these commands first in your terminal:
--- DROP DATABASE IF EXISTS drone_db;
--- CREATE DATABASE drone_db;
--- GRANT ALL PRIVILEGES ON drone_db.* TO 'drone_user'@'localhost';
--- USE drone_db;
-
--- 1. CUSTOMER Entity
 CREATE TABLE Customer (
     CustomerID INT AUTO_INCREMENT PRIMARY KEY,
     Name VARCHAR(100) NOT NULL,
@@ -15,17 +5,15 @@ CREATE TABLE Customer (
     Password VARCHAR(255) NOT NULL
 );
 
--- 2. DRONE Entity
 CREATE TABLE Drone (
     DroneID INT AUTO_INCREMENT PRIMARY KEY,
     Model VARCHAR(50) NOT NULL,
-    OperationStatus VARCHAR(20) NOT NULL DEFAULT 'Idle',
+    OperationStatus ENUM('Idle', 'In-Flight', 'AwaitingOTP', 'Maintenance') NOT NULL DEFAULT 'Idle',
     Location VARCHAR(50) COMMENT 'Current "x,y" coordinates',
     BatteryStatus INT NOT NULL DEFAULT 100,
     MaxPayload DECIMAL(5, 2) NOT NULL
 );
 
--- 3. MANAGER Entity
 CREATE TABLE Manager (
     ManagerID INT AUTO_INCREMENT PRIMARY KEY,
     Name VARCHAR(100) NOT NULL,
@@ -33,7 +21,6 @@ CREATE TABLE Manager (
     Password VARCHAR(255) NOT NULL
 );
 
--- 4. AUTHORITY Entity
 CREATE TABLE Authority (
     AuthorityID INT AUTO_INCREMENT PRIMARY KEY,
     Name VARCHAR(100) NOT NULL,
@@ -41,7 +28,6 @@ CREATE TABLE Authority (
     Password VARCHAR(255) NOT NULL DEFAULT 'admin123'
 );
 
--- 5. REGULATION_ZONE Entity
 CREATE TABLE RegulationZone (
     ZoneID INT AUTO_INCREMENT PRIMARY KEY,
     ZoneName VARCHAR(100) NOT NULL,
@@ -51,7 +37,6 @@ CREATE TABLE RegulationZone (
     RestrictionType VARCHAR(50) NOT NULL
 );
 
--- 6. ORDER Entity
 CREATE TABLE `Order` (
     OrderID INT AUTO_INCREMENT PRIMARY KEY,
     CustomerID INT NOT NULL,
@@ -64,7 +49,6 @@ CREATE TABLE `Order` (
     FOREIGN KEY (CustomerID) REFERENCES Customer(CustomerID)
 );
 
--- 7. SCHEDULE Entity
 CREATE TABLE Schedule (
     ScheduleID INT AUTO_INCREMENT PRIMARY KEY,
     OrderID INT NOT NULL,
@@ -72,7 +56,7 @@ CREATE TABLE Schedule (
     ManagerID INT,
     PickupTime DATETIME NOT NULL,
     DropTime DATETIME NOT NULL,
-    Status ENUM('Planned', 'Approved', 'In-Progress', 'AwaitingOTP', 'Completed', 'Failed', 'Flagged') NOT NULL DEFAULT 'Planned',
+    Status ENUM('Approved', 'In-Progress', 'AwaitingOTP', 'Completed', 'Failed', 'Flagged') NOT NULL DEFAULT 'Approved',
     RoutePath TEXT,
     UNIQUE(OrderID),
     FOREIGN KEY (OrderID) REFERENCES `Order`(OrderID),
@@ -80,7 +64,6 @@ CREATE TABLE Schedule (
     FOREIGN KEY (ManagerID) REFERENCES Manager(ManagerID)
 );
 
--- 8. COMPLIANCE_LOG Entity
 CREATE TABLE ComplianceLog (
     LogID INT AUTO_INCREMENT PRIMARY KEY,
     ScheduleID INT NOT NULL,
@@ -91,7 +74,6 @@ CREATE TABLE ComplianceLog (
     FOREIGN KEY (ScheduleID) REFERENCES Schedule(ScheduleID)
 );
 
--- 9. AUDIT Entity
 CREATE TABLE Audit (
     AuditID INT AUTO_INCREMENT PRIMARY KEY,
     AuthorityID INT NOT NULL,
@@ -101,16 +83,13 @@ CREATE TABLE Audit (
     FOREIGN KEY (AuthorityID) REFERENCES Authority(AuthorityID)
 );
 
--- 10. SYSTEM SETTINGS (New)
--- Stores global simulation state
 CREATE TABLE SystemSettings (
     SettingKey VARCHAR(50) PRIMARY KEY,
     SettingValue VARCHAR(255) NOT NULL
 );
 
--- 11. Add initial data
 INSERT INTO SystemSettings (SettingKey, SettingValue) VALUES 
-('SimulationClock', NOW()); -- Start clock at real time
+('SimulationClock', NOW());
 
 INSERT INTO Customer (Name, ContactInfo, Password) VALUES 
 ('Alice Smith', 'alice@example.com', 'password123'),
@@ -123,9 +102,9 @@ INSERT INTO Authority (Name, ContactInfo, Password) VALUES
 ('FAA', 'contact@faa.gov', 'admin123');
 
 INSERT INTO Drone (Model, MaxPayload, OperationStatus, Location, BatteryStatus) VALUES 
-('DJI-M300', 5.0, 'Idle', '10,10', 100),
-('WingtraOne', 1.5, 'Idle', '20,20', 100),
-('DJI-M300', 5.0, 'Maintenance', '50,50', 20);
+('DJI-M300', 5.0, 'Idle', '0,0', 100),
+('WingtraOne', 1.5, 'Idle', '0,0', 100),
+('DJI-M300', 5.0, 'Maintenance', '0,0', 20);
 
 INSERT INTO RegulationZone (ZoneName, BoundingBoxCoords, RestrictedTime, RestrictionType) VALUES
 ('Downtown NoFlyZone', '[{"x":100,"y":100},{"x":250,"y":100},{"x":250,"y":250},{"x":100,"y":250}]', 'All', 'NoFly');
