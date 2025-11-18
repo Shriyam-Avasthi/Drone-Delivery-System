@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Drone Delivery System (v2)</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .page-content, .role-view { display: none; }
+        .active-page, .active-view { display: block; }
+        .nav-link.active {
+            background-color: #3b82f6; /* bg-blue-600 */
+            color: white;
+        }
+        .modal-backdrop {
+            position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+            background-color: rgba(0,0,0,0.5);
+            display: flex; justify-content: center; align-items: center;
+            z-index: 1000;
+        }
+        .modal-content {
+            background-color: white; padding: 2rem; border-radius: 0.5rem;
+            box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1);
+        }
+        .hidden { display: none; }
+    </style>
+</head>
+<body class="bg-gray-100 font-sans" onload="initApp()">
+
+    <!-- Loading/Error Modal -->
+    <div id="loading-modal" class="modal-backdrop hidden">
+        <div class="modal-content">
+            <h3 id="modal-text" class="text-lg font-semibold">Loading...</h3>
+        </div>
+    </div>
+
+    <!-- Login View -->
+    <div id="login-view" class="role-view active-view flex items-center justify-center h-screen">
+        <div class="bg-white p-8 rounded-xl shadow-lg w-full max-w-sm">
+            <h2 class="text-2xl font-bold text-center mb-6">Drone Delivery System</h2>
+            <form id="form-login" class="space-y-4">
+                <div>
+                    <label for="login-role" class="block text-sm font-medium text-gray-700">Log in as:</label>
+                    <select id="login-role" class="mt-1 block w-full p-2 border border-gray-300 rounded-lg shadow-sm">
+                        <option value="customer">Customer</option>
+                        <option value="manager">Manager</option>
+                        <option value="authority">Authority</option>
+                    </select>
+                </div>
+                <!-- Customer Login -->
+                <div id="customer-login-field">
+                    <label for="login-contact" class="block text-sm font-medium text-gray-700">Your Email/Phone:</label>
+                    <input type="text" id="login-contact" placeholder="e.g., alice@example.com" class="mt-1 block w-full p-2 border border-gray-300 rounded-lg shadow-sm">
+                    <p class="text-xs text-gray-500 mt-1">If not found, a new account will be created.</p>
+                </div>
+                <button type="submit" class="w-full bg-blue-600 text-white p-3 rounded-lg font-semibold hover:bg-blue-700">
+                    Log In
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Main App View (for logged-in users) -->
+    <div id="app-view" class="role-view flex h-screen">
+        <!-- Sidebar Navigation -->
+        <nav class="w-64 bg-gray-800 text-white p-4">
+            <h1 class="text-2xl font-bold mb-6">DroneDash</h1>
+            <p class="text-sm text-gray-400 mb-2">Welcome,</p>
+            <h2 id="user-name" class="text-lg font-semibold mb-6">User</h2>
+            <button onclick="logout()" class="w-full text-left text-sm text-gray-300 p-2 rounded-lg hover:bg-gray-700 mb-4">
+                &larr; Log Out
+            </button>
+            
+            <!-- Customer Navigation -->
+            <ul id="nav-customer" class="space-y-2 hidden">
+                <li><a href="#" class="nav-link active p-2 rounded-lg block" onclick="showPage(event, 'customer-create')">Create Order</a></li>
+                <li><a href="#" class="nav-link p-2 rounded-lg block" onclick="showPage(event, 'customer-orders')">My Orders</a></li>
+            </ul>
+            <!-- Manager Navigation -->
+            <ul id="nav-manager" class="space-y-2 hidden">
+                <li><a href="#" class="nav-link active p-2 rounded-lg block" onclick="showPage(event, 'manager-dashboard')">Dashboard</a></li>
+                <li><a href="#" class="nav-link p-2 rounded-lg block" onclick="showPage(event, 'manager-approve')">Approve Schedules</a></li>
+            </ul>
+            <!-- Authority Navigation -->
+            <ul id="nav-authority" class="space-y-2 hidden">
+                <li><a href="#" class="nav-link active p-2 rounded-lg block" onclick="showPage(event, 'auth-zones')">Regulation Zones</a></li>
+                <li><a href="#" class="nav-link p-2 rounded-lg block" onclick="showPage(event, 'auth-audit')">Audit Reports</a></li>
+            </ul>
+        </nav>
+
+        <!-- Main Content Area -->
+        <main class="flex-1 p-8 overflow-y-auto">
+
+            <!-- === 1. CUSTOMER PAGES === -->
+            
+            <!-- Customer: Create Order -->
+            <div id="customer-create" class="page-content active-page">
+                <h2 class="text-3xl font-semibold mb-6">Create a New Order</h2>
+                <!-- Step 1: Feasibility Check -->
+                <div id="feasibility-step" class="bg-white p-6 rounded-xl shadow-lg max-w-2xl">
+                    <h3 class="text-xl font-semibold mb-4">Step 1: Check Feasibility</h3>
+                    <form id="form-check-feasibility" class="space-y-4">
+                        <input type="text" id="order-pickup" placeholder="Pickup Coords (e.g., 123 Main St)" class="mt-1 block w-full p-2 border border-gray-300 rounded-lg" required>
+                        <input type="text" id="order-drop" placeholder="Dropoff Coords (e.g., 456 Elm St or 'Downtown NoFlyZone')" class="mt-1 block w-full p-2 border border-gray-300 rounded-lg" required>
+                        <input type="number" step="0.1" id="order-weight" placeholder="Package Weight (kg)" class="mt-1 block w-full p-2 border border-gray-300 rounded-lg" required>
+                        <button type="submit" class="w-full bg-blue-600 text-white p-3 rounded-lg font-semibold hover:bg-blue-700">
+                            Check Price & Availability
+                        </button>
+                    </form>
+                    <div id="feasibility-message" class="mt-4 p-4 rounded-lg hidden"></div>
+                </div>
+                
+                <!-- Step 2: Confirm Order -->
+                <div id="confirmation-step" class="bg-white p-6 rounded-xl shadow-lg max-w-2xl mt-8 hidden">
+                    <h3 class="text-xl font-semibold mb-4">Step 2: Confirm Your Order</h3>
+                    <div class="space-y-2 text-gray-700 mb-4">
+                        <p><strong>Route:</strong> <span id="confirm-route"></span></p>
+                        <p><strong>Cost:</strong> <span id="confirm-cost" class="font-bold text-green-600 text-lg"></span></p>
+                        <p><strong>Time Slot:</strong> <span id="confirm-timeslot"></span></p>
+                    </div>
+                    <form id="form-confirm-order">
+                        <button type="submit" class="w-full bg-green-600 text-white p-3 rounded-lg font-semibold hover:bg-green-700">
+                            Confirm & Pay (Simulated)
+                        </button>
+                    </form>
+                    <div id="confirmation-message" class="mt-4 p-4 rounded-lg hidden"></div>
+                </div>
+            </div>
+
+            <!-- Customer: My Orders -->
+            <div id="customer-orders" class="page-content">
+                <h2 class="text-3xl font-semibold mb-6">My Orders</h2>
+                <div class="bg-white p-6 rounded-xl shadow-lg">
+                    <table class="w-full" id="customer-orders-table">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th class.="p-3 text-left text-sm font-semibold text-gray-600">Order ID</th>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Status</th>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Pickup</th>
+                                <th class.="p-3 text-left text-sm font-semibold text-gray-600">Dropoff</th>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Time Slot</th>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Cost</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-200">
+                            <!-- JS will populate this -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- === 2. MANAGER PAGES === -->
+            
+            <!-- Manager: Dashboard -->
+            <div id="manager-dashboard" class="page-content">
+                <h2 class="text-3xl font-semibold mb-6">Manager Dashboard</h2>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    <div class="bg-white p-6 rounded-xl shadow-lg">
+                        <h3 class="text-lg font-medium text-gray-600">Flagged Schedules</h3>
+                        <p id="stat-flagged-schedules" class="text-4xl font-bold mt-2">0</p>
+                    </div>
+                    <div class="bg-white p-6 rounded-xl shadow-lg">
+                        <h3 class="text-lg font-medium text-gray-600">Available Drones</h3>
+                        <p id="stat-available-drones" class="text-4xl font-bold mt-2">0</p>
+                    </div>
+                    <div class="bg-white p-6 rounded-xl shadow-lg">
+                        <h3 class="text-lg font-medium text-gray-600">Drones in Maintenance</h3>
+                        <p id="stat-maintenance-drones" class="text-4xl font-bold mt-2">0</p>
+                    </div>
+                </div>
+                <div class="mt-8 bg-white p-6 rounded-xl shadow-lg">
+                    <h3 class="text-xl font-semibold mb-4">All Drones</h3>
+                    <table class="w-full" id="manager-drones-table">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Drone ID</th>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Model</th>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Status</th>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Battery</th>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Payload</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-200"></tbody>
+                    </table>
+                </div>
+            </div>
+            
+            <!-- Manager: Approve Schedules -->
+            <div id="manager-approve" class="page-content">
+                <h2 class="text-3xl font-semibold mb-6">Approve/Edit Flagged Schedules</h2>
+                <div class="bg-white p-6 rounded-xl shadow-lg">
+                    <table class="w-full" id="manager-flagged-table">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Schedule ID</th>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Reason (Remarks)</th>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Order Weight</th>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Assigned Drone</th>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-200">
+                            <!-- JS will populate this -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- === 3. AUTHORITY PAGES === -->
+            
+            <!-- Authority: Regulation Zones -->
+            <div id="auth-zones" class="page-content">
+                <h2 class="text-3xl font-semibold mb-6">Manage Regulation Zones</h2>
+                <div class="bg-white p-6 rounded-xl shadow-lg mb-6">
+                    <h3 class="text-xl font-semibold mb-4">Add New Zone</h3>
+                    <form id="form-add-zone" class="grid grid-cols-1 md:grid-cols-4 gap-4">
+                        <input type="text" id="zone-name" placeholder="Zone Name (e.g., 'Hospital NoFlyZone')" class="p-2 border border-gray-300 rounded-lg" required>
+                        <input type="text" id="zone-coords" placeholder="Coords/Keyword (e.g., 'Hospital')" class="p-2 border border-gray-300 rounded-lg" required>
+                        <input type="text" id="zone-time" placeholder="Time (e.g., 'All' or '18:00-06:00')" class="p-2 border border-gray-300 rounded-lg" required>
+                        <select id="zone-type" class="p-2 border border-gray-300 rounded-lg" required>
+                            <option value="NoFly">NoFly</option>
+                            <option value="TimeRestricted">TimeRestricted</option>
+                            <option value="LowAltitude">LowAltitude</option>
+                        </select>
+                        <button type="submit" class="md:col-span-4 bg-green-600 text-white p-3 rounded-lg font-semibold hover:bg-green-700">Add Regulation Zone</button>
+                    </form>
+                </div>
+                <div class="bg-white p-6 rounded-xl shadow-lg">
+                    <h3 class="text-xl font-semibold mb-4">Current Regulation Zones</h3>
+                    <table class="w-full" id="auth-zones-table">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Zone ID</th>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Name</th>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Keyword</th>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Time</th>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Type</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-200"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Authority: Audit Reports -->
+            <div id="auth-audit" class="page-content">
+                <h2 class="text-3xl font-semibold mb-6">Audit Reports</h2>
+                <div class="bg-white p-6 rounded-xl shadow-lg">
+                    <table class="w-full" id="auth-audit-table">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Schedule ID</th>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Compliance</th>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Remarks</th>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Pickup Coords</th>
+                                <th class="p-3 text-left text-sm font-semibold text-gray-600">Status</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-200"></tbody>
+                    </table>
+                </div>
+            </div>
+
+        </main>
+    </div>
+
+    <!-- Frontend JavaScript -->
+    <script>
+        // --- GLOBAL STATE ---
+        const API_BASE_URL = 'http://localhost:3000/api';
+        let currentUser = null; // Stores { CustomerID: 1, Name: 'Alice' } or 'manager' or 'authority'
+        let currentRole = null; // 'customer', 'manager', 'authority'
+        let orderFeasibilityData = {}; // Stores data from feasibility check
+
+        // --- UTILITY FUNCTIONS ---
+        const showModal = (text) => {
+            document.getElementById('modal-text').textContent = text;
+            document.getElementById('loading-modal').classList.remove('hidden');
+        };
+        const hideModal = () => document.getElementById('loading-modal').classList.add('hidden');
+        
+        async function apiFetch(endpoint) {
+            try {
+                const response = await fetch(`${API_BASE_URL}${endpoint}`);
+                if (!response.ok) {
+                    const err = await response.json();
+                    throw new Error(err.message || err.error || "API request failed");
+                }
+                return await response.json();
+            } catch (err) {
+                console.error(`Error fetching ${endpoint}:`, err);
+                showModal(`Error: ${err.message}`);
+                throw err;
+            }
+        }
+        
+        async function apiPost(endpoint, data) {
+            try {
+                const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(data)
+                });
+                const result = await response.json();
+                if (!response.ok) {
+                    throw new Error(result.message || result.error || "API request failed");
+                }
+                return result;
+            } catch (err) {
+                console.error(`Error posting to ${endpoint}:`, err);
+                showModal(`Error: ${err.message}`);
+                throw err;
+            }
+        }
+
+        function renderTable(tableId, data, columns) {
+            const tbody = document.getElementById(tableId)?.querySelector('tbody');
+            if (!tbody) return;
+            tbody.innerHTML = "";
+            data.forEach(row => {
+                const tr = document.createElement('tr');
+                columns.forEach(col => {
+                    const td = document.createElement('td');
+                    td.className = "p-3 text-sm text-gray-700";
+                    td.textContent = row[col] !== null ? row[col] : 'N/A';
+                    tr.appendChild(td);
+                });
+                tbody.appendChild(tr);
+            });
+        }
+        
+        // --- LOGIN & NAVIGATION ---
+        function initApp() {
+            document.getElementById('form-login').addEventListener('submit', handleLogin);
+            document.getElementById('login-role').addEventListener('change', toggleLoginFields);
+            
+            // Customer Form Listeners
+            document.getElementById('form-check-feasibility').addEventListener('submit', handleFeasibilityCheck);
+            document.getElementById('form-confirm-order').addEventListener('submit', handleConfirmOrder);
+            
+            // Authority Form Listeners
+            document.getElementById('form-add-zone').addEventListener('submit', handleAddZone);
+        }
+
+        function toggleLoginFields() {
+            const role = document.getElementById('login-role').value;
+            document.getElementById('customer-login-field').style.display = (role === 'customer') ? 'block' : 'none';
+        }
+
+        async function handleLogin(e) {
+            e.preventDefault();
+            showModal("Logging in...");
+            currentRole = document.getElementById('login-role').value;
+            
+            try {
+                if (currentRole === 'customer') {
+                    const contactInfo = document.getElementById('login-contact').value;
+                    if (!contactInfo) throw new Error("Please enter contact info");
+                    currentUser = await apiPost('/customers/login', { contactInfo });
+                    document.getElementById('user-name').textContent = currentUser.Name;
+                } else if (currentRole === 'manager') {
+                    currentUser = { Name: "Manager" }; // Simple login for demo
+                    document.getElementById('user-name').textContent = "Manager";
+                } else if (currentRole === 'authority') {
+                    currentUser = { Name: "Authority" }; // Simple login for demo
+                    document.getElementById('user-name').textContent = "Authority";
+                }
+                
+                // Show the main app
+                document.getElementById('login-view').classList.remove('active-view');
+                document.getElementById('app-view').classList.add('active-view');
+                
+                // Show the correct nav and first page
+                document.getElementById(`nav-${currentRole}`).classList.remove('hidden');
+                const firstPageId = document.querySelector(`#nav-${currentRole} .nav-link`).getAttribute('onclick').split("'")[1];
+                showPage(null, firstPageId);
+
+            } catch (err) {
+                // Error is shown by apiPost
+            }
+            hideModal();
+        }
+
+        function logout() {
+            currentUser = null;
+            currentRole = null;
+            // Hide all navs
+            document.querySelectorAll('#app-view nav ul').forEach(ul => ul.classList.add('hidden'));
+            // Show login screen
+            document.getElementById('app-view').classList.remove('active-view');
+            document.getElementById('login-view').classList.add('active-view');
+            // Reset customer form
+            document.getElementById('feasibility-step').style.display = 'block';
+            document.getElementById('confirmation-step').style.display = 'none';
+            document.getElementById('form-check-feasibility').reset();
+            document.getElementById('form-confirm-order').reset();
+        }
+
+        function showPage(event, pageId) {
+            if (event) event.preventDefault();
+            
+            // Hide all pages
+            document.querySelectorAll('.page-content').forEach(page => page.classList.remove('active-page'));
+            // Show selected page
+            document.getElementById(pageId).classList.add('active-page');
+            
+            // Update nav link styles
+            if (event) {
+                document.querySelectorAll(`#nav-${currentRole} .nav-link`).forEach(link => link.classList.remove('active'));
+                event.target.classList.add('active');
+            }
+            
+            // Refresh data for the new page
+            refreshPageData(pageId);
+        }
+
+        // --- DATA REFRESH LOGIC ---
+        async function refreshPageData(pageId) {
+            showModal("Loading data...");
+            try {
+                switch (pageId) {
+                    case 'customer-create':
+                        // Just reset the form
+                        document.getElementById('feasibility-step').style.display = 'block';
+                        document.getElementById('confirmation-step').style.display = 'none';
+                        document.getElementById('form-check-feasibility').reset();
+                        document.getElementById('form-confirm-order').reset();
+                        document.getElementById('feasibility-message').classList.add('hidden');
+                        document.getElementById('confirmation-message').classList.add('hidden');
+                        break;
+                    case 'customer-orders':
+                        const orders = await apiFetch(`/orders/my-orders/${currentUser.CustomerID}`);
+                        renderTable('customer-orders-table', orders, ['OrderID', 'Status', 'PickupCoords', 'DropCoords', 'TimeSlot', 'Cost']);
+                        break;
+                    case 'manager-dashboard':
+                        const [flagged, drones] = await Promise.all([
+                            apiFetch('/schedules/flagged'),
+                            apiFetch('/drones')
+                        ]);
+                        document.getElementById('stat-flagged-schedules').textContent = flagged.length;
+                        document.getElementById('stat-available-drones').textContent = drones.filter(d => d.OperationStatus === 'Idle').length;
+                        document.getElementById('stat-maintenance-drones').textContent = drones.filter(d => d.OperationStatus === 'Maintenance').length;
+                        renderTable('manager-drones-table', drones, ['DroneID', 'Model', 'OperationStatus', 'BatteryStatus', 'MaxPayload']);
+                        break;
+                    case 'manager-approve':
+                        // This would be more complex, loading data into a form.
+                        // For now, just show the flagged schedules.
+                        const flaggedSchedules = await apiFetch('/schedules/flagged');
+                        renderTable('manager-flagged-table', flaggedSchedules, ['ScheduleID', 'Remarks', 'PackageWeight', 'DroneID', 'Status']);
+                        break;
+                    case 'auth-zones':
+                        const zones = await apiFetch('/regulation-zones');
+                        renderTable('auth-zones-table', zones, ['ZoneID', 'ZoneName', 'BoundingBoxCoords', 'RestrictedTime', 'RestrictionType']);
+                        break;
+                    case 'auth-audit':
+                        const audits = await apiFetch('/audits');
+                        renderTable('auth-audit-table', audits, ['ScheduleID', 'Compliance', 'Remarks', 'PickupCoords', 'Status']);
+                        break;
+                }
+            } catch (err) {
+                // Errors are handled by apiFetch
+            }
+            hideModal();
+        }
+
+        // --- CUSTOMER JOURNEY HANDLERS ---
+        async function handleFeasibilityCheck(e) {
+            e.preventDefault();
+            showModal("Checking feasibility...");
+            const pickupCoords = document.getElementById('order-pickup').value;
+            const dropCoords = document.getElementById('order-drop').value;
+            const packageWeight = parseFloat(document.getElementById('order-weight').value);
+            const msgBox = document.getElementById('feasibility-message');
+            
+            try {
+                const data = await apiPost('/orders/check-feasibility', { pickupCoords, dropCoords, packageWeight });
+                
+                // Store data for confirmation step
+                orderFeasibilityData = {
+                    ...data,
+                    pickupCoords,
+                    dropCoords,
+                    packageWeight
+                };
+
+                // Show success
+                msgBox.className = "mt-4 p-4 rounded-lg bg-green-100 text-green-700";
+                msgBox.textContent = data.message;
+                
+                // Populate and show confirmation step
+                document.getElementById('confirm-route').textContent = `${pickupCoords} -> ${dropCoords}`;
+                document.getElementById('confirm-cost').textContent = `$${data.cost}`;
+                document.getElementById('confirm-timeslot').textContent = data.timeSlot;
+                
+                document.getElementById('feasibility-step').style.display = 'none';
+                document.getElementById('confirmation-step').style.display = 'block';
+
+            } catch (err) {
+                // Show error
+                msgBox.className = "mt-4 p-4 rounded-lg bg-red-100 text-red-700";
+                msgBox.textContent = `Error: ${err.message}`;
+            }
+            hideModal();
+        }
+        
+        async function handleConfirmOrder(e) {
+            e.preventDefault();
+            showModal("Confirming order...");
+            const msgBox = document.getElementById('confirmation-message');
+            
+            try {
+                const orderData = {
+                    customerId: currentUser.CustomerID,
+                    packageWeight: orderFeasibilityData.packageWeight,
+                    cost: orderFeasibilityData.cost,
+                    timeSlot: orderFeasibilityData.timeSlot,
+                    pickupCoords: orderFeasibilityData.pickupCoords,
+                    dropCoords: orderFeasibilityData.dropCoords,
+                    availableDroneId: orderFeasibilityData.availableDroneId
+                };
+                
+                const result = await apiPost('/orders', orderData);
+
+                // Show success
+                msgBox.className = "mt-4 p-4 rounded-lg bg-green-100 text-green-700";
+                msgBox.textContent = `${result.message} Your OrderID is ${result.orderId}.`;
+                
+                // Reset form
+                setTimeout(() => {
+                    showPage(null, 'customer-create');
+                }, 3000);
+
+            } catch (err) {
+                msgBox.className = "mt-4 p-4 rounded-lg bg-red-100 text-red-700";
+                msgBox.textContent = `Error: ${err.message}`;
+            }
+            hideModal();
+        }
+
+        // --- AUTHORITY JOURNEY HANDLERS ---
+        async function handleAddZone(e) {
+            e.preventDefault();
+            showModal("Adding Zone...");
+            
+            const data = {
+                zoneName: document.getElementById('zone-name').value,
+                coords: document.getElementById('zone-coords').value,
+                time: document.getElementById('zone-time').value,
+                type: document.getElementById('zone-type').value
+            };
+            
+            try {
+                await apiPost('/regulation-zones', data);
+                e.target.reset();
+                refreshPageData('auth-zones'); // Refresh the table
+            } catch (err) {
+                // Error shown by apiPost
+            }
+            hideModal();
+        }
+
+    </script>
+</body>
+</html>
